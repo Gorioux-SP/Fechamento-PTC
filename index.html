@@ -101,7 +101,7 @@ td.ref{font-size:.8rem;color:var(--muted);white-space:normal;text-align:left;min
 </style>
 <div class="wrap">
   <header>
-    <div class="eyebrow">Parametric Technology Brasil · fechamento mensal</div>
+    <div class="eyebrow">PTC · fechamento mensal</div>
     <h1>Fechamento PTC</h1>
     <p>Fechamento do mês em três etapas, nesta ordem: validar o faturamento, validar os balancetes por centro de custo e gerar os arquivos para a matriz. Os arquivos são processados aqui no navegador. Cada arquivo carregado fica salvo <span id="ondeSalva">na página (visível só para você, enquanto a página não for compartilhada)</span> e volta sozinho quando você abrir a página de novo, até ser substituído ou excluído.</p>
     <p class="lead" id="spStatus" aria-live="polite" hidden></p>
@@ -297,7 +297,7 @@ function faltantes(contas,map){ const s=new Map(); contas.forEach(x=>{ if(!map.h
 const asNum=v=>(typeof v==='string'&&/^\d+$/.test(v.trim()))?+v:v;
 
 // especificação das abas dos arquivos 1 e 2 (linhas a partir da 3)
-function specBalancete(linhas,lookupSheet,map,interco){
+function specBalancete(linhas,lookupSheet,map,interco,ld){
   const rows=[]; let lastPL=null;
   linhas.forEach((l,i)=>{ const r=3+i, s=l.cc.split('.'); const M=l.d-l.c;
     const acct=map.get(l.conta)?.code; const ic=interco.has(l.conta)?interco.get(l.conta):999; const loc=s[1]==='01'?2110:9999;
@@ -305,7 +305,7 @@ function specBalancete(linhas,lookupSheet,map,interco){
       {f:`J${r}+K${r}-L${r}`,v:M},{f:'$N$1',v:210},{f:`$D${r}`,v:+s[2]},{f:`IF($C${r}="01",2110,9999)`,v:loc},
       {f:`VLOOKUP(G${r},'${lookupSheet}'!$B:$E,3,FALSE)`,v:acct},{f:`$E${r}`,v:s[3]},{f:`$A${r}`,v:l.cc},
       {f:`IFERROR(VLOOKUP(G${r},Interco!$A:$C,3,FALSE),999)`,v:ic},{f:'$U$1',v:"'00000"},{f:'$V$1',v:'BRL'},
-      {f:`IF($M${r}>0,$M${r},"")`,v:M>0?M:''},{f:`IF($M${r}<0,-$M${r},"")`,v:M<0?-M:''},{f:'$Y$1',v:'UPLOAD - ORACLE - PARAMETRIC BRASIL - Statutory'}]);
+      {f:`IF($M${r}>0,$M${r},"")`,v:M>0?M:''},{f:`IF($M${r}<0,-$M${r},"")`,v:M<0?-M:''},{f:'$Y$1',v:ld||''}]);
     if(!l.cc.startsWith('99.')) lastPL=r; });
   const last=2+linhas.length;
   return {rows,last,lastPL};
@@ -704,7 +704,8 @@ async function gerarMatriz(){
     const wb5=M.arq[5]?await abrir(M.arq[5]):M.b5; wb5.calcProperties=wb5.calcProperties||{}; wb5.calcProperties.fullCalcOnLoad=true;
     const bv=aba(wb5,'Balancete de Verificação'); limpar(bv,1); preencherBalancete(M.ccm.ws,bv,M.ccm.plano);
     const nomeNovo=aba(wb5,'CoA Novo').name, nomeAnt=aba(wb5,'COA Antigo').name;
-    const sN=specBalancete(ctx.linhas,nomeNovo,mapN,ctx.ic5), sA=specBalancete(ctx.linhas,nomeAnt,mapA,ctx.ic5);
+    const ldN=val(aba(wb5,'Balancete CoA Novo').getCell('Y1').value)||'', ldA=val(aba(wb5,'Balancete 2 CoA Antigo').getCell('Y1').value)||ldN;
+    const sN=specBalancete(ctx.linhas,nomeNovo,mapN,ctx.ic5,ldN), sA=specBalancete(ctx.linhas,nomeAnt,mapA,ctx.ic5,ldA);
     for(const [nm,spec,up] of [['Balancete CoA Novo',sN,'Upload CoA Novo'],['Balancete 2 CoA Antigo',sA,'Upload CoA Antigo']]){
       const ws=aba(wb5,nm); const st=estilos(ws,3,25); limpar(ws,3); escrever(ws,3,spec.rows,st);
       const sums=[['W',22],['X',23]].map(([L,j])=>[spec.rows.slice(0,spec.lastPL-2).reduce((s,r)=>s+n0(r[j].v),0),spec.rows.reduce((s,r)=>s+n0(r[j].v),0)]);
@@ -804,7 +805,7 @@ function renderFat(){
    ${r.canceladas.length?`<div class="stats"><span>Linhas canceladas no mês (fora da conta): ${r.canceladas.map(x=>esc(x.nf)).join(', ')}</span></div>`:''}
    ${r.foraMes.length?`<details><summary class="stats">Notas em que a coluna Month difere da data de emissão (${r.foraMes.length})</summary><div class="stats">${r.foraMes.map(x=>`<span>${x.entra?'entrou':'ficou de fora'} · NF ${esc(x.nf)} · ${esc(String(x.nome).trim())} · ${fmt(x.rec)}</span>`).join('')}</div></details>`:''}
    ${r.semMes.length?`<details><summary class="stats">Linhas do Master Control sem data de emissão (${r.semMes.length}, não entraram)</summary><div class="stats">${r.semMes.slice(0,30).map(x=>`<span>${esc(x.nf)} · ${esc(String(x.nome).trim())} · ${fmt(x.rec)}</span>`).join('')}</div></details>`:''}
-   <div class="stats"><span>Competência pela data de emissão da nota (coluna J, Issue Date - Local Invoice). Regra: License → 3.1.1.1.01.008 · Maintenance → 3.1.1.1.01.007 · Cloud → 3.1.1.1.01.015 (SJC) · Training → 3.1.1.1.01.013 (SJC) · ATP FEE → 3.1.1.1.01.012 (Treinamento SP). As notas de numeração baixa da Embraer são da filial de São José dos Campos.</span></div>
+   <div class="stats"><span>Competência pela data de emissão da nota (coluna J, Issue Date - Local Invoice). Regra: License → 3.1.1.1.01.008 · Maintenance → 3.1.1.1.01.007 · Cloud → 3.1.1.1.01.015 (SJC) · Training → 3.1.1.1.01.013 (SJC) · ATP FEE → 3.1.1.1.01.012 (Treinamento SP). As notas de numeração baixa são da filial de São José dos Campos.</span></div>
    <div class="actions"><button class="btn" id="dlF">Baixar planilha da conferência</button><span id="msgF"></span></div>`;
   const b=$('#dlF'); b.addEventListener('click',baixarFat);
   getDownloads().then(d=>{ if(!d){ b.disabled=true; $('#msgF').textContent='O download não está disponível nesta visualização. Abra a página no claude.ai.'; } });
