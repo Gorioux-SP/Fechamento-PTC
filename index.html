@@ -146,6 +146,12 @@ td.ref{font-size:.8rem;color:var(--muted);white-space:normal;text-align:left;min
   </section>
 
   <p class="lead" id="resumoStatus" aria-live="polite">Um resumo de cada etapa (totais, diferenças e contas novas) é guardado por mês, para consulta depois. Os arquivos ficam salvos em cada campo, com as opções Substituir e Excluir.</p>
+  <section class="result" id="secRec">
+    <div class="rhead"><div><div class="eyebrow">Salvo</div><h2>Recuperar o último fechamento salvo</h2></div>
+      <div class="actions"><label class="mes" for="mesRec">Mês <select id="mesRec" style="font:inherit;padding:.3rem .4rem;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)"><option value="">o mais recente</option></select></label><button class="btn" id="btnRec" type="button">Recuperar</button></div></div>
+    <p class="lead">Recarrega nos campos as planilhas salvas e mostra o resumo salvo de cada etapa do mês (totais, diferenças, conferências), mesmo de etapas feitas antes de as planilhas passarem a ser salvas.</p>
+    <div id="recRes" aria-live="polite"></div>
+  </section>
 
   <details class="rules">
     <summary>Padrão aplicado</summary>
@@ -853,7 +859,8 @@ async function salvarResumo(etapa,dados){
     try{ if(SPM){ await spPut(`${SPCFG.pasta}/Fechamentos/${id}/${etapa}.json`,JSON.stringify({...JSON.parse(json),mes,etapa,atualizadoEm:new Date().toISOString()},null,1),'application/json');
         RES.ultimo[chave]=json; statusResumo(`Resumo do fechamento ${mes} salvo no SharePoint (${etapa}).`); return; }
       if(!window.claude||!window.claude.use) return; const db=await window.claude.use('db'); if(!db) return;
-      await db.doc(`fechamentos/${id}/etapas/${etapa}`).set({...JSON.parse(json),mes,etapa,atualizadoEm:new Date().toISOString()});
+      let porId=null; try{ const u=await usuario(); porId=u?await u.id():null; }catch(e){}
+      await db.doc(`fechamentos/${id}/etapas/${etapa}`).set({...JSON.parse(json),mes,etapa,porId,atualizadoEm:new Date().toISOString()});
       await db.doc(`fechamentos/${id}`).set({mes,ultimaEtapa:etapa,atualizadoEm:new Date().toISOString()});
       RES.ultimo[chave]=json; statusResumo(`Resumo do fechamento ${mes} salvo (${etapa}).`);
     }catch(e){ statusResumo('Não foi possível salvar o resumo do fechamento ('+((e&&(e.code||e.message))||'erro')+').'); }
@@ -917,8 +924,8 @@ const IDX_P=()=>SPCFG.pasta+'/Arquivos/indice.json';
 const arqSP=n=>`${SPCFG.pasta}/Arquivos/${ROT[n]}.xlsx`;
 function idxMudar(fn){ idxFila=idxFila.then(async()=>{ if(!IDX) IDX=(await spJson(IDX_P()))||{campos:{}}; IDX.campos=IDX.campos||{}; fn(IDX); await spPut(IDX_P(),JSON.stringify(IDX,null,1),'application/json'); }); return idxFila; }
 async function guardarSP(n,file){ mostrarSalvo(n,'Salvando no SharePoint…');
-  try{ await spPut(arqSP(n),file,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    const doc={nome:file.name,tamanho:file.size,salvoEm:new Date().toISOString(),asset:'sp'}; await idxMudar(i=>{ i.campos[n]=doc; }); SALVO[n]=doc; mostrarSalvo(n); }
+  try{ const it=await spPut(arqSP(n),file,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); const b=await sp();
+    const doc={nome:file.name,tamanho:file.size,salvoEm:(it&&it.lastModifiedDateTime)||new Date().toISOString(),asset:'sp',por:(it&&it.lastModifiedBy&&it.lastModifiedBy.user&&it.lastModifiedBy.user.displayName)||b.conta.name||b.conta.username||''}; await idxMudar(i=>{ i.campos[n]=doc; }); SALVO[n]=doc; mostrarSalvo(n); }
   catch(e){ idxFila=Promise.resolve(); mostrarSalvo(n,'Não foi possível salvar no SharePoint ('+(e&&e.message||e)+').'); } }
 async function excluirSP(n){ try{ await gx('DELETE',caminhoSP(arqSP(n))); await idxMudar(i=>{ delete i.campos[n]; }); }
   catch(e){ idxFila=Promise.resolve(); mostrarSalvo(n,'Não foi possível excluir ('+(e&&e.message||e)+').'); return false; } return true; }
@@ -926,7 +933,9 @@ async function restaurarSP(){
   try{ await sp(); IDX=(await spJson(IDX_P()))||{campos:{}}; }catch(e){ statusSP('Não consegui conectar ao SharePoint: '+(e&&e.message||e),true); return; }
   if(IDX.mesF&&!$('#mesF').value) $('#mesF').value=IDX.mesF; if(IDX.mes&&!$('#mes').value) $('#mes').value=IDX.mes;
   for(const n of CAMPOS){ const d=(IDX.campos||{})[n]; if(!d) continue; SALVO[n]=d;
-    try{ mostrarSalvo(n,'Abrindo arquivo salvo…'); const buf=await gx('GET',caminhoSP(arqSP(n))+'/content',undefined,undefined,true); if(!buf) throw new Error('arquivo não encontrado no SharePoint');
+    try{ mostrarSalvo(n,'Abrindo arquivo salvo…');
+      const meta=await gx('GET',caminhoSP(arqSP(n))+'?$select=lastModifiedDateTime,lastModifiedBy'); if(meta){ d.salvoEm=meta.lastModifiedDateTime||d.salvoEm; d.por=(meta.lastModifiedBy&&meta.lastModifiedBy.user&&meta.lastModifiedBy.user.displayName)||d.por; }
+      const buf=await gx('GET',caminhoSP(arqSP(n))+'/content',undefined,undefined,true); if(!buf) throw new Error('arquivo não encontrado no SharePoint');
       await usar(n,new File([buf],d.nome||ROT[n]+'.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),true); }
     catch(e){ mostrarSalvo(n,'Não foi possível abrir o arquivo salvo ('+(e&&e.message||e)+').'); } } }
 // ===== Arquivos salvos na página (substituir ou excluir) =====
@@ -937,10 +946,13 @@ function armazem(){ if(!armP) armP=(async()=>{ try{ if(!window.claude||!window.c
 function b64(buf){ const u=new Uint8Array(buf); let s=''; for(let i=0;i<u.length;i+=0x8000) s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); return btoa(s); }
 function unb64(t){ const s=atob(String(t).trim()); const u=new Uint8Array(s.length); for(let i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u; }
 const dataBR=iso=>{ try{ return new Date(iso).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }catch(e){ return String(iso); } };
+let userP=null; function usuario(){ if(!userP) userP=(async()=>{ try{ return (window.claude&&window.claude.use)?await window.claude.use('user'):null; }catch(e){ return null; } })(); return userP; }
+async function nomeDe(id){ try{ const u=await usuario(); if(!u||!u.profiles) return ''; const ps=await u.profiles([id]); return (ps&&ps[id]&&ps[id].name)||''; }catch(e){ return ''; } }
 function svBox(n){ let el=document.getElementById('sv'+n); if(!el){ el=document.createElement('span'); el.className='salvo'; el.id='sv'+n; $('#drop'+n).appendChild(el); } return el; }
 function mostrarSalvo(n,msg){
   const el=svBox(n); el.textContent=''; const s=SALVO[n];
-  const t=document.createElement('span'); t.textContent=msg||(s?(SPM?'Salvo no SharePoint em ':'Salvo na página em ')+dataBR(s.salvoEm):''); if(t.textContent) el.appendChild(t);
+  const t=document.createElement('span'); t.textContent=msg||(s?(SPM?'Salvo no SharePoint em ':'Salvo na página em ')+dataBR(s.salvoEm)+(s.por?' por '+s.por:''):''); if(t.textContent) el.appendChild(t);
+  if(!msg&&s&&!s.por&&s.porId) nomeDe(s.porId).then(nm=>{ if(nm&&t.isConnected) t.textContent+=' por '+nm; });
   if(!s||(msg&&/^(Salvando|Abrindo)/.test(msg))) return;
   const sub=document.createElement('button'); sub.type='button'; sub.className='mini'; sub.textContent='Substituir';
   sub.addEventListener('click',e=>{ e.preventDefault(); e.stopPropagation(); $('#arq'+n).click(); });
@@ -963,7 +975,7 @@ async function guardar(n,file){
   mostrarSalvo(n,'Salvando na página…');
   try{
     const up=await a.as.upload(new Blob([b64(await file.arrayBuffer())],{type:'text/plain'}),{type:'text/plain'});
-    const antigo=SALVO[n]; const doc={asset:up.id,nome:file.name,tamanho:file.size,salvoEm:new Date().toISOString()};
+    const antigo=SALVO[n]; let porId=null; try{ const u=await usuario(); porId=u?await u.id():null; }catch(e){} const doc={asset:up.id,nome:file.name,tamanho:file.size,salvoEm:new Date().toISOString(),porId};
     await a.db.doc('arquivos/campo'+n).set(doc); SALVO[n]=doc;
     if(antigo&&antigo.asset&&antigo.asset!==up.id){ try{ await a.as.delete(antigo.asset); }catch(e){} }
     mostrarSalvo(n);
@@ -1001,6 +1013,46 @@ async function restaurar(){
     }catch(e){ mostrarSalvo(n,'Não foi possível abrir o arquivo salvo ('+((e&&e.code)||'erro')+').'); }
   }
 }
+// ===== Recuperar o último fechamento salvo =====
+async function listarFechamentos(){
+  if(SPM){ const j=await gx('GET',caminhoSP(SPCFG.pasta+'/Fechamentos')+'/children?$select=name,folder&$top=200'); return ((j&&j.value)||[]).filter(x=>x.folder&&/^\d{4}-\d{2}$/.test(x.name)).map(x=>x.name).sort().reverse(); }
+  if(!window.claude||!window.claude.use) return []; const db=await window.claude.use('db'); if(!db) return [];
+  const q=await db.collection('fechamentos').get(); return q.docs.map(d=>d.id).filter(id=>/^\d{4}-\d{2}$/.test(id)).sort().reverse(); }
+async function lerEtapas(id){
+  const out={};
+  if(SPM){ for(const e of ['faturamento','balancetes','matriz']){ try{ const p=`${SPCFG.pasta}/Fechamentos/${id}/${e}.json`; const d=await spJson(p); if(!d) continue;
+      try{ const meta=await gx('GET',caminhoSP(p)+'?$select=lastModifiedDateTime,lastModifiedBy'); if(meta){ d.atualizadoEm=meta.lastModifiedDateTime||d.atualizadoEm; d.por=(meta.lastModifiedBy&&meta.lastModifiedBy.user&&meta.lastModifiedBy.user.displayName)||''; } }catch(err){}
+      out[e]=d; }catch(err){} } return out; }
+  const db=await window.claude.use('db'); const q=await db.collection(`fechamentos/${id}/etapas`).get(); q.docs.forEach(d=>{ out[d.id]={...d.data()}; });
+  for(const e of Object.values(out)) if(!e.por&&e.porId) e.por=await nomeDe(e.porId); return out; }
+function tabelaRec(cab,linhas){ return `<div class="tbl"><table><thead><tr>${cab.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${linhas.join('')}</tbody></table></div>`; }
+const nfm=v=>typeof v==='number'?fmt(v):esc(v??'—');
+function renderRec(id,E){
+  const el=$('#recRes'); const mes=id.split('-').reverse().join('.'); let h=`<div class="stats"><span>Fechamento <b>${esc(mes)}</b></span>${['faturamento','balancetes','matriz'].map(e=>`<span>${e==='faturamento'?'Etapa 1':e==='balancetes'?'Etapa 2':'Etapa 3'}: <b>${E[e]?'salva em '+esc(dataBR(E[e].atualizadoEm))+(E[e].por?' por '+esc(E[e].por):''):'não salva'}</b></span>`).join('')}</div>`;
+  const f=E.faturamento; if(f){ h+=`<h2>Etapa 1 · Faturamento x contábil</h2><div class="stats"><span>${esc(f.notas)} notas</span><span>contábil pelo ${esc(f.contabilPor||'')}</span>${f.arquivos?`<span>${esc([f.arquivos.masterControl,f.arquivos.balancete].filter(Boolean).join(' · '))}</span>`:''}</div>`+
+    tabelaRec(['Item','Conta','Master Control','Contábil','Diferença'],(f.resumo||[]).map(l=>`<tr class="${Math.abs(l.diferenca||0)>=0.05?'bruto':''}"><td>${esc(l.item)}</td><td class="n">${esc(l.conta)}</td><td class="n">${nfm(l.masterControl)}</td><td class="n">${nfm(l.contabil)}</td><td class="n">${nfm(l.diferenca)}</td></tr>`))+
+    ((f.notasComDiferenca||[]).length?`<div class="stats"><span>Notas com diferença: ${f.notasComDiferenca.map(x=>esc(x.nf)).join(', ')}</span></div>`:''); }
+  const b=E.balancetes; if(b){ h+=`<h2>Etapa 2 · Balancetes por centro de custo</h2>`;
+    for(const [k,nome] of [['acumulado','Acumulado'],['mensal','Mensal'],['trimestre','Trimestre']]){ const p=b[k]; if(!p) continue;
+      h+=`<div class="stats"><span><b>${nome}</b> · ${esc(p.arquivo||'')}</span><span>TOTAL GERAL ${p.fechaEmZero?'zero':'não zera'}</span><span>${p.confereOriginal?'confere com o original':'não confere com o original'}</span></div>`+
+        tabelaRec(['Grupo','Débito','Crédito','Saldo atual'],(p.grupos||[]).map(g=>`<tr><td>${esc(g.grupo)}</td><td class="n">${nfm(g.debito)}</td><td class="n">${nfm(g.credito)}</td><td class="n">${nfm(g.saldoAtual)}</td></tr>`)); }
+    const c=b.conferenciaAnalitico; if(c){ const k=c.checagemPrevia; h+=`<div class="stats"><span>Conferência com o analítico: <b>${esc(c.diferencaNoSaldo)}</b> conta(s) com diferença de saldo, <b>${esc(c.soDebitoCreditoDiferentes)}</b> só débito/crédito</span>${k?`<span>Checagem prévia: ${k.contasSemCentro.length} sem centro · ${(k.saldosARatear||[]).length} com saldo a ratear · resultado analítico ${fmt(k.resultadoAnalitico)} x CC ${fmt(k.resultadoCCGrupos)}</span>`:''}</div>`; } }
+  const m=E.matriz; if(m){ h+=`<h2>Etapa 3 · Arquivos para a matriz</h2>`+(m.gerado?tabelaRec(['Arquivo','Linhas','Débito','Crédito','Resultado do mês'],[['Arquivo 1 · CoA Novo',m.arquivo1],['Arquivo 2 · COA Antigo',m.arquivo2],['Arquivo 3 · por lançamento',m.arquivo3]].filter(x=>x[1]).map(([n,x])=>`<tr><td>${n}</td><td class="n">${esc(x.linhas)}</td><td class="n">${nfm(x.debito)}</td><td class="n">${nfm(x.credito)}</td><td class="n">${nfm(x.resultadoMes)}</td></tr>`)):'<div class="stats"><span>Arquivos ainda não gerados nesse mês.</span></div>')+
+    ((m.contasNovas||[]).length?`<div class="stats"><span>Contas novas no de/para: ${m.contasNovas.map(x=>esc(x.conta)+' → '+esc(x.contaAmericana??'?')).join(', ')}</span></div>`:''); }
+  el.innerHTML=h; }
+async function recuperar(){
+  const el=$('#recRes'), btn=$('#btnRec'); btn.disabled=true; el.innerHTML='<div class="stats"><span>Recuperando…</span></div>';
+  try{
+    await restaurar();
+    const meses=await listarFechamentos(); const sel=$('#mesRec'); const atualSel=sel.value;
+    sel.innerHTML='<option value="">o mais recente</option>'+meses.map(id=>`<option value="${esc(id)}">${esc(id.split('-').reverse().join('.'))}</option>`).join(''); sel.value=meses.includes(atualSel)?atualSel:'';
+    const id=sel.value||meses[0]; if(!id){ el.innerHTML='<div class="note">Ainda não há nenhum fechamento salvo.</div>'; return; }
+    renderRec(id,await lerEtapas(id));
+  }catch(e){ el.innerHTML='<div class="note err">Não foi possível recuperar ('+esc((e&&(e.message||e.code))||'erro')+').</div>'; }
+  finally{ btn.disabled=false; } }
+$('#btnRec').addEventListener('click',recuperar);
+$('#mesRec').addEventListener('change',async()=>{ const id=$('#mesRec').value; if(!id) return recuperar(); try{ renderRec(id,await lerEtapas(id)); }catch(e){} });
+
 restaurar();
 </script>
 
